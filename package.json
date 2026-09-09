@@ -1,0 +1,31 @@
+{
+  "name": "iron-warrior",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev --host 0.0.0.0",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "typecheck": "nuxt typecheck",
+    "test": "tsx --test tests/*.test.ts",
+    "postinstall": "nuxt prepare",
+    "build:sites": "nuxt build --preset=cloudflare-module && node scripts/stage-sites.mjs"
+  },
+  "dependencies": {
+    "nuxt": "4.5.2",
+    "three": "0.183.2",
+    "vue": "3.5.30",
+    "vue-router": "4.6.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "@types/three": "0.183.1",
+    "tsx": "4.23.13",
+    "typescript": "5.9.3",
+    "vue-tsc": "3.2.5"
+  },
+  "engines": {
+    "node": "^22.22.0 || >=24.0.0"
+  }
+}

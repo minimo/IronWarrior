@@ -1,0 +1,12 @@
+{
+  "strider.glb": {
+    "triangles": 11460,
+    "meshes": 27,
+    "bytes": 686624
+  },
+  "revenant.glb": {
+    "triangles": 11600,
+    "meshes": 27,
+    "bytes": 694184
+  }
+}

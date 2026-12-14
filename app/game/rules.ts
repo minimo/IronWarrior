@@ -10,9 +10,9 @@ export function resultFor(playerHp: number, enemyHp: number): Phase | null {
 }
 export function applyDamage(hp: number, damage: number) { return Math.max(0, hp - Math.max(0, damage)) }
 export function deadzone(value: number, threshold = .16) { return Math.abs(value) <= threshold ? 0 : Math.sign(value) * (Math.min(1, Math.abs(value)) - threshold) / (1 - threshold) }
-export function moveWithCollisions(position: { x: number; y: number; z: number }, dx: number, dz: number, obstacles: Obstacle[], radius = 1.35) {
-  let x = Math.max(-ARENA_LIMIT, Math.min(ARENA_LIMIT, position.x + dx))
-  let z = Math.max(-ARENA_LIMIT, Math.min(ARENA_LIMIT, position.z + dz))
+export function moveWithCollisions(position: { x: number; y: number; z: number }, dx: number, dz: number, obstacles: Obstacle[], radius = 1.35, limit = ARENA_LIMIT) {
+  let x = Math.max(-limit, Math.min(limit, position.x + dx))
+  let z = Math.max(-limit, Math.min(limit, position.z + dz))
   for (const o of obstacles) {
     if (position.y >= o.height) continue
     if (x > o.minX - radius && x < o.maxX + radius && position.z > o.minZ - radius && position.z < o.maxZ + radius) x = dx > 0 ? o.minX - radius : dx < 0 ? o.maxX + radius : position.x

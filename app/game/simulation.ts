@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { OBSTACLES } from './arena'
+import { StreetNavigation } from './navigation'
+import { STAGES, type Stage } from './stages'
 import { MAX_HP, applyDamage, moveWithCollisions, resultFor, segmentBox, surfaceHeight, type Phase } from './rules'
 import type { Controls } from './input'
 export interface Fighter { position: Vector3; velocity: Vector3; hp: number; energy: number; yaw: number; fireCooldown: number; missileCooldown: number; boosting: boolean; grounded: boolean }
@@ -7,6 +8,10 @@ export interface Projectile { id: number; position: Vector3; velocity: Vector3; 
 export interface CombatEvent { type: 'shot' | 'impact' | 'damage' | 'end'; position: Vector3; owner?: 'player' | 'enemy'; missile?: boolean }
 const fighter = (z: number, yaw: number): Fighter => ({ position: new Vector3(0, 0, z), velocity: new Vector3(), hp: MAX_HP, energy: 100, yaw, fireCooldown: 0, missileCooldown: 0, boosting: false, grounded: true })
 export class Simulation {
+  private navigation?: StreetNavigation
+  private route: Vector3[] = []
+  private routeTime = 0
+  constructor(public stage: Stage = STAGES.industrial) { this.player = fighter(stage.spawn, Math.PI); this.enemy = fighter(-stage.spawn, 0); if (stage.id === 'city') this.navigation = new StreetNavigation(stage) }
   phase: Phase = 'hangar'
   player = fighter(39, Math.PI)
   enemy = fighter(-39, 0)
@@ -16,7 +21,7 @@ export class Simulation {
   shots = 0; hits = 0; damageDealt = 0
   difficulty: 'normal' | 'hard' = 'normal'
   private nextId = 1
-  start() { this.player = fighter(39, Math.PI); this.enemy = fighter(-39, 0); this.projectiles = []; this.events = []; this.elapsed = 0; this.countdown = 3; this.phase = 'countdown'; this.locked = true; this.yaw = 0; this.pitch = .15; this.shots = this.hits = this.damageDealt = 0 }
+  start() { this.route = []; this.routeTime = 0; this.player = fighter(this.stage.spawn, Math.PI); this.enemy = fighter(-this.stage.spawn, 0); this.projectiles = []; this.events = []; this.elapsed = 0; this.countdown = 3; this.phase = 'countdown'; this.locked = true; this.yaw = 0; this.pitch = .15; this.shots = this.hits = this.damageDealt = 0 }
   pause() { if (this.phase === 'battle') this.phase = 'paused'; else if (this.phase === 'paused') this.phase = 'battle' }
   step(dt: number, input: Controls) {
     this.events = []
@@ -50,10 +55,10 @@ export class Simulation {
     f.velocity.x = direction.x * speed; f.velocity.z = direction.z * speed
     if (lift) f.velocity.y = Math.min(10, f.velocity.y + 42 * dt)
     else f.velocity.y -= 26 * dt
-    moveWithCollisions(f.position, f.velocity.x * dt, f.velocity.z * dt, OBSTACLES)
+    moveWithCollisions(f.position, f.velocity.x * dt, f.velocity.z * dt, this.stage.obstacles, 1.35, this.stage.limit)
     const previousY = f.position.y
     f.position.y += f.velocity.y * dt
-    const floor = surfaceHeight(f.position.x, f.position.z, OBSTACLES)
+    const floor = surfaceHeight(f.position.x, f.position.z, this.stage.obstacles)
     f.grounded = f.position.y <= floor && previousY >= floor - .01
     if (f.grounded) { f.position.y = floor; f.velocity.y = 0 }
     f.position.y = Math.max(0, f.position.y)
@@ -67,12 +72,22 @@ export class Simulation {
     direction.addScaledVector(forward, distance > 36 ? .9 : distance < 19 ? -.95 : .1)
     direction.normalize()
     const test = this.enemy.position.clone().addScaledVector(direction, 5)
-    const obstruction = OBSTACLES.some(o => test.x > o.minX - 2 && test.x < o.maxX + 2 && test.z > o.minZ - 2 && test.z < o.maxZ + 2)
+    const obstruction = this.stage.obstacles.some(o => test.x > o.minX - 2 && test.x < o.maxX + 2 && test.z > o.minZ - 2 && test.z < o.maxZ + 2)
     if (obstruction) { direction.set(-forward.z * strafe, 0, forward.x * strafe).addScaledVector(forward, .35).normalize() }
+    if (this.navigation) {
+      this.routeTime -= dt
+      const from = new Vector3(this.enemy.position.x, 0, this.enemy.position.z)
+      const target = new Vector3(this.player.position.x, 0, this.player.position.z)
+      if (!this.navigation.clear(from, target)) {
+        if (this.routeTime <= 0) { this.route = this.navigation.route(from, target); this.routeTime = .8 }
+        while (this.route.length && from.distanceTo(this.route[0]!) < 1.2) this.route.shift()
+        if (this.route.length) direction.copy(this.route[0]!).sub(from).normalize()
+      } else if (obstruction || distance > 60) direction.copy(forward)
+    }
     const burst = Math.sin(this.elapsed * 1.6) > .8 || obstruction
     this.move(this.enemy, direction, burst, obstruction || (Math.sin(this.elapsed * .63) > .9 && distance < 48), dt)
     const from = this.enemy.position.clone().add(new Vector3(0, 3, 0)), to = this.player.position.clone().add(new Vector3(0, 2.7, 0))
-    const clear = !OBSTACLES.some(o => segmentBox(from, to, o) !== null)
+    const clear = !this.stage.obstacles.some(o => segmentBox(from, to, o) !== null)
     if (clear && distance < 100) {
       if (Math.sin(this.elapsed * 1.8) > -.5) this.fire('enemy', false)
       if (this.elapsed > 4) this.fire('enemy', true)
@@ -110,7 +125,7 @@ export class Simulation {
       }
       const end = p.position.clone().addScaledVector(p.velocity, dt)
       let wallT = 2
-      for (const o of OBSTACLES) { const t = segmentBox(p.position, end, o); if (t !== null) wallT = Math.min(wallT, t) }
+      for (const o of this.stage.obstacles) { const t = segmentBox(p.position, end, o); if (t !== null) wallT = Math.min(wallT, t) }
       if (end.y < 0) wallT = Math.min(wallT, p.position.y / (p.position.y - end.y))
       // Swept sphere intersection, compared against the nearest wall along the same segment.
       const delta = end.clone().sub(p.position), offset = p.position.clone().sub(center), radius = p.missile ? 2 : 1.8
@@ -125,7 +140,7 @@ export class Simulation {
       }
       if (wallT <= 1) { this.events.push({ type: 'impact', position: p.position.clone().lerp(end, wallT), missile: p.missile }); return false }
       p.position.copy(end)
-      return Math.abs(end.x) < 73 && Math.abs(end.z) < 73
+      return Math.abs(end.x) < this.stage.limit + 6 && Math.abs(end.z) < this.stage.limit + 6
     })
   }
 }

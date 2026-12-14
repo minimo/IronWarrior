@@ -1,6 +1,8 @@
 import * as T from 'three'
-import { createArena, OBSTACLES } from './arena'
-import { createMech, type Mech } from './mech'
+import { createArena } from './arena'
+import { createCity } from './city'
+import { STAGES, type StageId } from './stages'
+import type { Mech } from './mech'
 import { GameInput, emptyControls } from './input'
 import { Simulation, type Fighter } from './simulation'
 import { CombatAudio } from './audio'
@@ -8,7 +10,8 @@ import { isTerminal, segmentBox } from './rules'
 export interface HudState { phase: string; playerHp: number; enemyHp: number; energy: number; missile: number; elapsed: number; countdown: number; locked: boolean; visibleTarget: boolean; targetX: number; targetY: number; distance: number; speed: number; altitude: number; pad: string; mapping: string; fps: number; damage: number; accuracy: number; radarX: number; radarY: number; hit: number; incoming: boolean }
 interface Particle { mesh: T.Mesh; velocity: T.Vector3; life: number; max: number }
 export class GameEngine {
-  sim = new Simulation()
+  sim = new Simulation(STAGES.city)
+  private arena = new T.Scene()
   uiBlocked = false
   private lockedBefore = false
   input: GameInput
@@ -25,7 +28,7 @@ export class GameEngine {
   private bulletMaterials = [new T.MeshBasicMaterial({ color: 0xa8ffff }), new T.MeshBasicMaterial({ color: 0xff7543 })]
   private clock = 0; private accumulator = 0; private raf = 0; private last = 0; private hudTime = 0; private hit = 0; private shake = 0; private frameCount = 0; private fps = 60; private fpsTime = 0; private dead = false
   private resizeObserver: ResizeObserver
-  constructor(private host: HTMLElement, private update: (hud: HudState) => void, private onError: (message: string) => void) {
+  constructor(private host: HTMLElement, private update: (hud: HudState) => void, private onError: (message: string) => void, mechs: [Mech, Mech]) {
     this.renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.8))
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = T.PCFSoftShadowMap
@@ -34,11 +37,12 @@ export class GameEngine {
     this.renderer.domElement.setAttribute('aria-label', 'IronWarrior 3Dバトルフィールド')
     this.renderer.domElement.addEventListener('webglcontextlost', this.contextLost)
     document.addEventListener('pointerlockchange', this.pointerLockChange)
-    createArena(this.scene)
-    this.player = createMech(); this.enemy = createMech(true); this.scene.add(this.player.root, this.enemy.root)
+    this.buildArena()
+    this.player = mechs[0]; this.enemy = mechs[1]
+    this.scene.add(this.player.root, this.enemy.root)
     this.input = new GameInput(this.renderer.domElement, () => { if (this.sim.phase === 'battle') this.pause(); else if (this.sim.phase === 'countdown') this.sim.phase = 'hangar' })
     this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(host); this.resize()
-    this.camera.position.set(12, 7, 53)
+    this.camera.position.set(12, 7, this.sim.stage.spawn + 14)
     this.raf = requestAnimationFrame(this.frame)
   }
   private pointerLockChange = () => {
@@ -48,9 +52,37 @@ export class GameEngine {
   }
   private contextLost = (event: Event) => { event.preventDefault(); this.pause(); this.onError('3D描画が中断されました。ページを再読み込みしてください。') }
   private resize() { const w = this.host.clientWidth, h = this.host.clientHeight; this.camera.aspect = w / Math.max(1, h); this.camera.updateProjectionMatrix(); this.renderer.setSize(w, h) }
+  private buildArena() {
+    if (this.sim.stage.id === 'city') createCity(this.arena, this.sim.stage)
+    else createArena(this.arena)
+    this.scene.background = this.arena.background; this.scene.fog = this.arena.fog
+    this.scene.add(this.arena)
+  }
+  private disposeArena() {
+    const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()
+    this.arena.traverse(obj => {
+      if (obj instanceof T.Mesh || obj instanceof T.LineSegments) {
+        geometries.add(obj.geometry)
+        for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) materials.add(mat)
+        if (obj instanceof T.InstancedMesh) obj.dispose()
+      }
+      if (obj instanceof T.DirectionalLight) obj.shadow.dispose()
+    })
+    geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose())
+    this.scene.remove(this.arena); this.arena = new T.Scene()
+  }
+  selectStage(id: StageId) {
+    if (this.sim.phase !== 'hangar' || this.sim.stage.id === id) return
+    this.disposeArena()
+    const difficulty = this.sim.difficulty
+    this.sim = new Simulation(STAGES[id]); this.sim.difficulty = difficulty
+    this.buildArena(); this.input.clear()
+    this.camera.position.set(12, 7, this.sim.stage.spawn + 14)
+    this.emitHud()
+  }
   start() { this.sim.start(); this.audio.unlock(); this.input.clear(); (document.activeElement as HTMLElement)?.blur() }
   pause() { this.sim.pause(); if (this.sim.phase === 'paused') document.exitPointerLock?.() }
-  hangar() { this.sim.phase = 'hangar'; this.sim.player.position.set(0, 0, 39); this.sim.player.yaw = Math.PI; this.sim.player.hp = 10000; this.sim.enemy.hp = 10000; this.sim.projectiles = []; this.input.clear(); document.exitPointerLock?.() }
+  hangar() { this.sim.phase = 'hangar'; this.sim.player.position.set(0, 0, this.sim.stage.spawn); this.sim.player.yaw = Math.PI; this.sim.player.hp = 10000; this.sim.enemy.hp = 10000; this.sim.projectiles = []; this.input.clear(); document.exitPointerLock?.() }
   capture() { if (this.sim.phase === 'battle') { this.audio.unlock(); try { const result = this.renderer.domElement.requestPointerLock?.(); if (result) void result.catch(() => {}) } catch { /* Right drag and arrow keys remain available. */ } } }
   private frame = (now: number) => {
     if (this.dead) return
@@ -78,8 +110,8 @@ export class GameEngine {
     this.enemy.root.visible = this.sim.phase !== 'hangar'
     if (this.sim.phase === 'hangar') {
       const t = this.clock * .1
-      this.camera.position.lerp(new T.Vector3(11 + Math.sin(t) * 3, 6.7, 53 + Math.cos(t) * 2), 1 - Math.exp(-3 * dt))
-      this.camera.lookAt(-3.5, 2.7, 39)
+      this.camera.position.lerp(new T.Vector3(11 + Math.sin(t) * 3, 6.7, this.sim.stage.spawn + 14 + Math.cos(t) * 2), 1 - Math.exp(-3 * dt))
+      this.camera.lookAt(-3.5, 2.7, this.sim.stage.spawn)
       this.player.root.rotation.y = -.48 + Math.sin(this.clock * .18) * .15
     } else this.updateCamera(dt)
     const live = new Set(this.sim.projectiles.map(p => p.id))
@@ -116,7 +148,7 @@ export class GameEngine {
     const focus = p.clone().add(new T.Vector3(0, 3.6, 0)), distance = this.sim.player.boosting ? 15 : 12
     const desired = focus.clone().add(new T.Vector3(Math.sin(yaw) * distance * Math.cos(this.sim.pitch), 3 + Math.sin(this.sim.pitch) * distance, Math.cos(yaw) * distance * Math.cos(this.sim.pitch)))
     let fraction = 1
-    for (const box of OBSTACLES) { const t = segmentBox(focus, desired, { minX: box.minX - .4, maxX: box.maxX + .4, minZ: box.minZ - .4, maxZ: box.maxZ + .4, height: box.height + .4 }); if (t !== null) fraction = Math.min(fraction, Math.max(.12, t - .05)) }
+    for (const box of this.sim.stage.obstacles) { const t = segmentBox(focus, desired, { minX: box.minX - .4, maxX: box.maxX + .4, minZ: box.minZ - .4, maxZ: box.maxZ + .4, height: box.height + .4 }); if (t !== null) fraction = Math.min(fraction, Math.max(.12, t - .05)) }
     desired.lerpVectors(focus, desired, fraction); desired.y = Math.max(1, desired.y)
     this.camera.position.lerp(desired, 1 - Math.exp(-9 * dt))
     if (this.shake > 0) this.camera.position.add(new T.Vector3(Math.sin(this.clock * 110), Math.cos(this.clock * 97), 0).multiplyScalar(this.shake))
@@ -142,6 +174,7 @@ export class GameEngine {
     this.dead = true; cancelAnimationFrame(this.raf); this.resizeObserver.disconnect(); this.input.dispose(); this.audio.dispose()
     document.removeEventListener('pointerlockchange', this.pointerLockChange)
     document.exitPointerLock?.(); this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLost)
+    this.disposeArena()
     const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()
     this.scene.traverse(obj => { if (obj instanceof T.Mesh || obj instanceof T.LineSegments) { geometries.add(obj.geometry); for (const m of Array.isArray(obj.material) ? obj.material : [obj.material]) materials.add(m) } })
     geometries.add(this.bulletGeometry); geometries.add(this.missileGeometry); geometries.add(this.sparkGeometry); this.bulletMaterials.forEach(m => materials.add(m))

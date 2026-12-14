@@ -1,6 +1,6 @@
 # IronWarrior
 
-Nuxt 4.5.2 + Three.js製の1対1ロボットバトルゲーム。プレイヤー対敵AIのオフライン対戦です。既存作品のアセットは使用せず、二脚機体・工業都市をThree.jsのジオメトリで独自に構築しています。Blenderや外部3Dアセットは不要です。
+Nuxt 4.5.2 + Three.js製の1対1ロボットバトルゲーム。プレイヤー対敵AIのオフライン対戦です。機体はBlenderで制作したオリジナルの細身二脚モデルをGLBとして読み込み、工業都市はThree.jsで構築しています。プレイ時にBlenderは不要です。
 
 ## 起動
 
@@ -20,6 +20,15 @@ npm run typecheck
 npm run build     # Nodeサーバー版
 npm run generate  # 静的配信版 .output/public
 ```
+
+## ステージ
+
+出撃前の「ステージ」で切り替えられます。初期選択は都市中心区画です。
+
+- **都市中心区画 / METROPOLITAN CORE**：300×300mの市街地。高さ20〜72mの36棟のビル、中央大通り、格子状の道路、横断歩道、窓明かりと外周のスカイラインを配置。ビルは機体・弾・カメラの遮蔽物となり、敵AIは道路側へ迂回します。
+- **廃棄工業区画 / INDUSTRIAL WASTELAND**：既存の134×134mの工業ステージ。
+
+再出撃では選択中のステージを維持します。別のステージを選ぶ場合はハンガーへ戻ってください。
 
 ## 操作
 
@@ -63,11 +72,29 @@ Gamepad APIはlocalhostまたはHTTPSで使用してください。HTTPのLANア
 - `app/game/rules.ts`：勝敗・移動・線分衝突
 - `app/game/engine.ts`：描画・カメラ・演出・ライフサイクル
 - `app/game/input.ts`：キーボード・マウス・ゲームパッド
-- `app/game/mech.ts` / `arena.ts`：機体・ステージのプロシージャルモデル
+- `app/game/mech.ts`：GLB読み込み・関節・スラスターの接続
+- `app/game/arena.ts`：工業ステージのプロシージャルモデル
+- `app/game/stages.ts` / `city.ts`：ステージ定義・都市ステージの描画
+- `app/game/navigation.ts`：ビルを迂回する敵AIの経路探索
+- `public/models/strider.glb` / `revenant.glb`：自機・敵機の実行用モデル
+- `assets/mechs/ironwarrior-mechs.blend`：部品を個別編集できるBlender原本・撮影用スタジオ
+- `scripts/build-mechs.py`：機体生成・軽量化・GLB出力スクリプト
 - `app/game/audio.ts`：Web Audio効果音
 - `tests/combat.test.ts`：ブラウザーに依存しない戦闘/入力テスト
 
 フォントはGoogle Fontsから読み込み、オフラインではシステムフォントへフォールバックします。ゲーム本体・モデルは外部サービスに依存しません。
+
+## 機体モデルの編集・再生成
+
+自機STRIDERは青灰色装甲とシアンのセンサー、敵機REVENANTは赤褐色装甲と赤いセンサー、幅広の肩と追加の背面マストを持ちます。細い腹部、長い脚、露出したアクチュエーター、斜面装甲、ガウスライフルと6連装ミサイルを共通の設計言語としています。
+
+Blender 5.1で `assets/mechs/ironwarrior-mechs.blend` を開くと、左右に並んだ機体とスタジオを編集できます。生成スクリプトから再生成する場合：
+
+```sh
+blender --background --python scripts/build-mechs.py -- --render-preview
+```
+
+このコマンドは原本・GLB・比較画像 `assets/mechs/mech-lineup.png` を再生成します。手動編集した原本は先に別名保存してください。GLBはゲーム座標（Y上・+Z前・地面原点）、高さ約5.3で出力し、Torso / LegR / LegL / ArmR / ArmL / JetR / JetLの `rigRole` を保持します。実行用では同一関節・材質のメッシュを統合し、原本ではパーツ分割を維持します。両機の読み込み完了後に出撃が有効になります。
 
 ## Sites配信
 

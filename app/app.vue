@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import type { GameEngine, HudState } from './game/engine'
+import { STAGES, type StageId } from './game/stages'
 import type { PadProfile } from './game/input'
+const stageId = ref<StageId>('city')
+const stage = computed(() => STAGES[stageId.value])
 const viewport = ref<HTMLElement>()
 let engine: GameEngine | undefined
+let unmounted = false
+const config = useRuntimeConfig()
 const ready = ref(false), error = ref(''), showControls = ref(false), muted = ref(false)
 const difficulty = ref<'normal' | 'hard'>('normal'), profile = ref<PadProfile>('auto')
 const hud = reactive<HudState>({ phase: 'hangar', playerHp: 10000, enemyHp: 10000, energy: 100, missile: 0, elapsed: 0, countdown: 3, locked: true, visibleTarget: false, targetX: 50, targetY: 50, distance: 78, speed: 0, altitude: 0, pad: '', mapping: '', fps: 60, damage: 0, accuracy: 0, radarX: 0, radarY: 0, hit: 0, incoming: false })
@@ -12,12 +17,20 @@ const time = computed(() => `${Math.floor(hud.elapsed / 60).toString().padStart(
 const number = (n: number) => Math.ceil(n).toLocaleString('en-US')
 onMounted(async () => {
   try {
-    const { GameEngine } = await import('./game/engine')
-    engine = new GameEngine(viewport.value!, state => Object.assign(hud, state), message => error.value = message)
+    const [{ GameEngine }, { loadMechs, disposeMech }] = await Promise.all([import('./game/engine'), import('./game/mech')])
+    let mechs
+    try { mechs = await loadMechs(config.app.baseURL) }
+    catch (e) { error.value = (e as Error).message; return }
+    if (unmounted) { mechs.forEach(mech => disposeMech(mech.root)); return }
+    try { engine = new GameEngine(viewport.value!, state => Object.assign(hud, state), message => error.value = message, mechs) }
+    catch (e) { mechs.forEach(mech => disposeMech(mech.root)); throw e }
+    engine.selectStage(stageId.value)
     ready.value = true
   } catch (e) { console.error(e); error.value = '3D描画を開始できませんでした。WebGL 2対応ブラウザーで、ハードウェアアクセラレーションを有効にして再読み込みしてください。' }
 })
-onBeforeUnmount(() => engine?.dispose())
+onBeforeUnmount(() => { unmounted = true; engine?.dispose() })
+watch(stageId, id => engine?.selectStage(id))
+watch(difficulty, value => { if (engine) engine.sim.difficulty = value })
 watch(showControls, visible => { if (engine) engine.uiBlocked = visible })
 function start() { showControls.value = false; if (engine) { engine.sim.difficulty = difficulty.value; engine.start() } }
 function toggleSound() { muted.value = !muted.value; if (engine) { engine.audio.enabled = !muted.value; engine.audio.unlock() } }
@@ -41,18 +54,19 @@ const bindings = [ ['移動', 'W A S D', '左スティック'], ['視点操作',
     </header>
 
     <section v-if="inHangar" class="hangar-content">
-      <div class="eyebrow"><span class="line" /> ARENA 01 / INDUSTRIAL WASTELAND</div>
+      <div class="eyebrow"><span class="line" /> {{ stage.caption }}</div>
       <h1>STEEL.<br>FIRE.<br><span>SURVIVE.</span></h1>
       <p class="intro">鋼鉄の意志で、最後の一機へ。</p>
-      <p class="intro-sub">荒廃した工業地帯で繰り広げる、1対1の機甲戦。<br>推進器を点火し、敵機を撃破せよ。</p>
+      <p class="intro-sub">{{ stage.description }}<br>推進器を点火し、敵機を撃破せよ。</p>
       <div class="mission-info"><div><small>MODE</small><strong>1 vs 1 <span>DUEL</span></strong></div><div><small>WIN CONDITION</small><strong>敵機の耐久力 <span>0</span></strong></div></div>
+      <label class="difficulty stage-select">ステージ <select v-model="stageId"><option value="city">都市中心区画 / 300 × 300 m</option><option value="industrial">廃棄工業区画 / 134 × 134 m</option></select></label>
       <label class="difficulty">敵AI <select v-model="difficulty"><option value="normal">STANDARD / 標準</option><option value="hard">VETERAN / 高難度</option></select></label>
       <button class="deploy-button" :disabled="!ready || !!error" @click="start"><span>{{ !ready ? 'INITIALIZING' : '出撃する' }}<small>{{ !ready ? '3Dシステムを準備中' : 'INITIATE SORTIE' }}</small></span><b>↗</b></button>
       <div class="start-hint">{{ hud.pad ? '× ボタンでも出撃できます' : 'ENTER TO DEPLOY · KEYBOARD / GAMEPAD' }}</div>
     </section>
 
     <aside v-if="inHangar" class="mech-label"><span class="eyebrow">YOUR UNIT / 01</span><h2>IW–07 <span>STRIDER</span></h2><p>中量二脚型戦術機</p><div class="mech-spec"><span>ARMOR POINTS</span><b>10,000</b></div><div class="mech-spec"><span>PRIMARY</span><b>GAUSS RIFLE</b></div><div class="mech-spec"><span>SHOULDER</span><b>TRACKING MISSILE</b></div><div class="mech-spec"><span>BOOST SPEED</span><b>112 <small>KM/H</small></b></div></aside>
-    <div v-if="inHangar" class="stage-label"><span class="status-dot" /> SECTOR 09 <span>廃棄工業区画</span><small>35°41′ N / 139°41′ E — SIMULATION</small></div>
+    <div v-if="inHangar" class="stage-label"><span class="status-dot" /> {{ stage.sector }} <span>{{ stage.title }}</span><small>35°41′ N / 139°41′ E — SIMULATION</small></div>
 
     <template v-if="!inHangar">
       <section class="combat-top">

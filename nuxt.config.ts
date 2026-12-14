@@ -1,9 +1,11 @@
 import process from 'node:process'
+const devServerPort = Number(process.env.DEV_SERVER_PORT) || 3000
 const siteUrl = process.env.NUXT_PUBLIC_SITE_URL || 'https://ironwarrior.teal-panda-1759.chatgpt.site'
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-09-09',
   ssr: false,
+  devServer: { port: devServerPort },
   devtools: { enabled: false },
   css: ['~/assets/main.css'],
   app: { head: {
